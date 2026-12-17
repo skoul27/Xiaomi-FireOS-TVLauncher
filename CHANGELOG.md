@@ -4,7 +4,7 @@ What changed in each release. Download any version from
 [Releases](https://github.com/skoul27/Xiaomi-FireOS-TVLauncher/releases); each one installs over
 the previous and keeps your settings.
 
-## Unreleased
+## 0.3.0 (2026-12-17)
 
 ### New
 - **Colour-button shortcuts**: under Settings → Launcher settings → Shortcuts, set the remote's

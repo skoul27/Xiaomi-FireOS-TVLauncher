@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Pay to play was removed after 0.2.2; drop what it stored (UPI ID, admin code, payment history).
+        // Pay to play was removed in 0.3.0; drop what it stored (UPI ID, admin code, payment history).
         deleteSharedPreferences("pay_to_play")
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
