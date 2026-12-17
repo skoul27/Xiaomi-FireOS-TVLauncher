@@ -94,7 +94,13 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this@MainActivity, "App list refreshed", Toast.LENGTH_SHORT).show()
         }
 
-        override fun setShortcutKey(key: ColorKey?) = viewModel.setShortcutKey(key)
+        override fun setKeyAction(key: ColorKey, action: KeyAction) = viewModel.setKeyAction(key, action)
+        override fun openKeyAction(action: KeyAction) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastStartAt < 1_000) return
+            lastStartAt = now
+            launchKeyAction(this@MainActivity, action, viewModel.settings.value.consoleTiles)
+        }
         override fun setTheme(accent: Accent) = viewModel.setTheme(accent.name)
         override fun setAnimations(enabled: Boolean) = viewModel.setAnimations(enabled)
         override fun setHomeRedirect(enabled: Boolean) = viewModel.setHomeRedirect(enabled)
@@ -113,7 +119,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        PayToPlay.init(this)
+        // Pay to play was removed after 0.2.2; drop what it stored (UPI ID, admin code, payment history).
+        deleteSharedPreferences("pay_to_play")
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             LauncherTheme(accent = Accent.named(settings.theme), animationsEnabled = settings.animations) {
@@ -136,7 +143,7 @@ class MainActivity : ComponentActivity() {
                 HomeScreen(
                     ui = ui,
                     shortcuts = shortcuts,
-                    remoteShortcut = RemoteShortcut(settings.shortcutKey, shortcutService.on, shortcutService.enableCommands),
+                    remoteShortcut = RemoteShortcut(settings.keyActions(), shortcutService.on, shortcutService.enableCommands),
                     homeRedirect = settings.homeRedirect,
                     ports = ports,
                     consoleTiles = settings.consoleTiles,

@@ -86,7 +86,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun unhide(app: LaunchableApp) = edit { it.copy(hidden = it.hidden - app.packageName) }
 
-    fun setShortcutKey(key: ColorKey?) = edit { it.copy(shortcutKey = key) }
+    /**
+     * Puts [action] on [key], replacing what the button did. Whatever [action] was on before (the
+     * launcher, an app, a console) moves here, so no button shares a job and none does two.
+     */
+    fun setKeyAction(key: ColorKey, action: KeyAction) = edit { prefs ->
+        var launcherKey = prefs.shortcutKey.takeUnless { it == key }
+        var shortcuts = prefs.keyShortcuts - key
+        when (action) {
+            KeyAction.None -> {}
+            KeyAction.OpenLauncher -> launcherKey = key
+            is KeyAction.App, is KeyAction.Console -> shortcuts = shortcuts.filterValues { it != action } + (key to action)
+        }
+        prefs.copy(shortcutKey = launcherKey, keyShortcuts = shortcuts)
+    }
 
     fun setTheme(name: String) = edit { it.copy(theme = name) }
 
@@ -227,7 +240,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             // Older backups have no console tiles; importing one leaves the current tiles alone.
             contents.consoleTiles?.let { append(", ${it.size} console tile${if (it.size == 1) "" else "s"}") }
             append(". Theme ${contents.theme.label}, animations ${if (contents.animations) "on" else "off"}, ")
-            append("remote shortcut ${contents.shortcutKey?.label ?: "off"}. ")
+            append("remote shortcut ${contents.shortcutKey?.label ?: "off"}")
+            contents.keyShortcuts?.let { if (it.isNotEmpty()) append(", ${it.size} colour button shortcut${if (it.size == 1) "" else "s"}") }
+            append(". ")
             append("This replaces your current setup.")
         }
     }

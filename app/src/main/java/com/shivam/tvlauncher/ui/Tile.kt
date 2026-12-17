@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -50,18 +51,21 @@ import com.shivam.tvlauncher.rememberAppArt
 import kotlin.math.roundToInt
 
 enum class TileSize(val width: Dp, val height: Dp, val gap: Dp) {
-    /** 16:9. Five across exactly fill the 864dp between the safe-area margins; the sixth peeks in. */
-    Standard(width = 154.dp, height = 154.dp * 9f / 16f, gap = 23.dp),
+    /**
+     * 16:9. Four and a half across the 864dp between the safe-area margins: big enough to read
+     * from the sofa, and the half tile says the row scrolls on.
+     */
+    Standard(width = 172.dp, height = 172.dp * 9f / 16f, gap = 22.dp),
 
     /** A wide card two app columns across, so console cards line up with the apps above. */
-    Console(width = 154.dp * 2 + 23.dp, height = 96.dp, gap = 23.dp),
+    Console(width = 172.dp * 2 + 22.dp, height = 104.dp, gap = 22.dp),
 
     /** One app column across, for when more than two wide console cards wouldn't fit. */
-    ConsoleCompact(width = 154.dp, height = 96.dp, gap = 23.dp),
+    ConsoleCompact(width = 172.dp, height = 104.dp, gap = 22.dp),
 }
 
-/** Resting tiles sit back; the focused one comes up to full brightness. */
-private const val RestingDim = 0.4f
+/** Resting tiles sit back a little; the focused one comes up to full brightness. */
+private const val RestingDim = 0.22f
 
 @Composable
 fun AppTile(
@@ -160,7 +164,7 @@ fun GlassTile(
         }
         if (label != null) Text(
             text = if (moving) "OK to place" else label,
-            style = LauncherText.Label,
+            style = LauncherText.Label.copy(fontWeight = FontWeight.SemiBold),
             color = if (moving) accent else LauncherColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -169,7 +173,8 @@ fun GlassTile(
                 .graphicsLayer {
                     // Ride below the scaled tile instead of being covered by it.
                     translationY = (FocusedScale - 1f + 0.03f * lift) * motion.focus.value * size.height.toPx() / 2f
-                    alpha = 0.55f + 0.45f * motion.amount
+                    // Only the focused tile names itself; the art already does for the rest.
+                    alpha = motion.amount
                     // Text never overlaps itself, so per-op alpha looks identical and skips an offscreen buffer.
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 },
@@ -204,7 +209,8 @@ private fun Modifier.movingArrows(lift: Float, nudge: State<Float>?, color: Colo
 private fun Modifier.tileSurface(art: ImageBitmap?, artAlpha: Animatable<Float, *>, motion: FocusMotion): Modifier =
     drawWithCache {
         val dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
-        val highlight = Brush.verticalGradient(0f to Color.White.copy(alpha = 0.16f), 0.5f to Color.Transparent)
+        // Faint, so it reads as glass without fogging the art.
+        val highlight = Brush.verticalGradient(0f to Color.White.copy(alpha = 0.09f), 0.45f to Color.Transparent)
         onDrawWithContent {
             val f = motion.amount
             drawRect(Glass.TileBase)

@@ -34,6 +34,8 @@ data class LauncherPrefs(
     val consoleTiles: Map<String, PortTile> = emptyMap(),
     /** [Wallpaper] name; unknown names are Dynamic. */
     val wallpaper: String = "",
+    /** Colour buttons that open an app or a console ([KeyAction.App] or [KeyAction.Console] only). */
+    val keyShortcuts: Map<ColorKey, KeyAction> = emptyMap(),
 )
 
 private val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(name = "launcher")
@@ -60,6 +62,13 @@ class LauncherPrefsStore(context: Context) {
                 "$input$Field${tile.mode.name}$Field${tile.name}"
             }
             stored[WallpaperKey] = next.wallpaper
+            stored[KeyShortcuts] = next.keyShortcuts.entries.mapNotNull { (key, action) ->
+                when (action) {
+                    is KeyAction.App -> "${key.name}${Field}app$Field${action.packageName}"
+                    is KeyAction.Console -> "${key.name}${Field}console$Field${action.inputId}"
+                    else -> null
+                }
+            }.joinToString(Separator)
             // Left by a removed "Recent" feature; drop it so no launch history stays on disk.
             stored.remove(RemovedRecent)
         }
@@ -78,7 +87,21 @@ class LauncherPrefsStore(context: Context) {
         homeRedirect = this[HomeRedirect] ?: true,
         consoleTiles = this[ConsoleTiles].toConsoleTiles(),
         wallpaper = this[WallpaperKey].orEmpty(),
+        keyShortcuts = this[KeyShortcuts].toKeyShortcuts(),
     )
+
+    /** One "button, kind, target" line per button; unknown buttons or kinds are dropped. */
+    private fun String?.toKeyShortcuts(): Map<ColorKey, KeyAction> =
+        this?.split(Separator).orEmpty().mapNotNull { line ->
+            val parts = line.split(Field, limit = 3)
+            val key = ColorKey.entries.firstOrNull { it.name == parts[0] } ?: return@mapNotNull null
+            val target = parts.getOrNull(2)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            when (parts.getOrNull(1)) {
+                "app" -> key to KeyAction.App(target)
+                "console" -> key to KeyAction.Console(target)
+                else -> null
+            }
+        }.toMap()
 
     private fun String?.toPackageList(): List<String> =
         this?.split(Separator)?.filter { it.isNotBlank() }.orEmpty()
@@ -107,6 +130,7 @@ class LauncherPrefsStore(context: Context) {
         val HomeRedirect = booleanPreferencesKey("home_redirect")
         val ConsoleTiles = stringPreferencesKey("console_tiles")
         val WallpaperKey = stringPreferencesKey("wallpaper")
+        val KeyShortcuts = stringPreferencesKey("key_shortcuts")
         val RemovedRecent = stringPreferencesKey("recent")
     }
 }

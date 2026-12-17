@@ -93,6 +93,21 @@ fun consolesFor(ports: List<HdmiPort>, tiles: Map<String, PortTile>): List<Conso
     Console(nameFor(brand, tile, port), brand, port.label, port.inputId)
 }
 
+/**
+ * What to call a port wherever it's chosen by name (the colour-button picker): its console card's
+ * name when it has one, else "HDMI 2 · Fire TV" or just "HDMI 2". Null if the port is gone.
+ */
+fun consoleLabel(ports: List<HdmiPort>, tiles: Map<String, PortTile>, inputId: String): String? {
+    consolesFor(ports, tiles).firstOrNull { it.inputId == inputId }?.let { return it.name }
+    val port = ports.firstOrNull { it.inputId == inputId } ?: return null
+    val tile = tiles[inputId]
+    return when {
+        tile?.mode == TileMode.Other && tile.name.isNotBlank() -> tile.name
+        port.device != null -> "${port.label} · ${port.device}"
+        else -> port.label
+    }
+}
+
 private fun brandOf(device: String): ConsoleBrand = when {
     device.contains("PlayStation", ignoreCase = true) -> ConsoleBrand.PlayStation
     device.contains("Xbox", ignoreCase = true) -> ConsoleBrand.Xbox

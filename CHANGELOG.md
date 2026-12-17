@@ -4,6 +4,25 @@ What changed in each release. Download any version from
 [Releases](https://github.com/skoul27/Xiaomi-FireOS-TVLauncher/releases); each one installs over
 the previous and keeps your settings.
 
+## Unreleased
+
+### New
+- **Colour-button shortcuts**: under Settings → Launcher settings → Shortcuts, set the remote's
+  red, green, yellow and blue buttons to open an app, an HDMI console, or the launcher, from any
+  app. Each button does one thing, and picking something that's already on another button moves
+  it. Your current remote shortcut carries over. Backups include these (older backups still import).
+
+### Removed
+- **Pay to play** is gone: console tiles open their HDMI input straight away again, settings
+  never ask for an admin code, and Fire OS's own settings and Live TV player are no longer
+  blocked. What it stored on the TV (UPI ID, admin code, payment history) is deleted on update.
+
+### Better
+- A cleaner home screen: bigger app tiles (four and a half across), lighter dimming on the tiles
+  you're not on, a name only under the focused tile, and a more even layout with no empty band
+  under the top row.
+- Console cards carry their brand colour more strongly.
+
 ## 0.2.2 (2026-11-18)
 
 ### New

@@ -16,8 +16,18 @@ enum class ColorKey(val keyCode: Int, val label: String) {
 }
 
 /**
- * The global shortcut as the settings panels show it: which button, whether the service is on,
- * and the adb commands that would turn it on, built from the current list so they append to it.
+ * The colour buttons as the settings panels show them: what each does, whether the service that
+ * makes them work over other apps is on, and the adb commands that would turn it on, built from
+ * the current list so they append to it.
  */
 @Immutable
-data class RemoteShortcut(val key: ColorKey?, val serviceOn: Boolean, val enableCommands: List<String> = emptyList())
+data class RemoteShortcut(
+    val actions: Map<ColorKey, KeyAction>,
+    val serviceOn: Boolean,
+    val enableCommands: List<String> = emptyList(),
+) {
+    fun actionFor(key: ColorKey): KeyAction = actions[key] ?: KeyAction.None
+
+    /** Some button does something outside the launcher, so the service matters. */
+    val anyAssigned: Boolean get() = actions.values.any { it != KeyAction.None }
+}

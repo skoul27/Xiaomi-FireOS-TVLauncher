@@ -57,9 +57,17 @@ fun ConsoleTile(console: Console, compact: Boolean, onClick: () -> Unit, onLongC
     val size = if (compact) TileSize.ConsoleCompact else TileSize.Console
     val brand = brandColor(console.brand)
     GlassTile(size = size, label = null, art = null, onClick = onClick, onLongClick = onLongClick, modifier = modifier) {
+        // The brand colour strongest behind its mark, fading across the card to dark glass.
         val background = Modifier
             .fillMaxSize()
-            .background(Brush.linearGradient(listOf(brand.copy(alpha = 0.42f), brand.copy(alpha = 0.10f))))
+            .background(
+                Brush.horizontalGradient(
+                    0f to brand.copy(alpha = 0.62f),
+                    0.55f to brand.copy(alpha = 0.22f),
+                    1f to brand.darken(0.4f).copy(alpha = 0.18f),
+                ),
+            )
+            .background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.25f)))
         if (compact) {
             Column(verticalArrangement = Arrangement.Center, modifier = background.padding(horizontal = 14.dp)) {
                 BrandMark(console, brand, 34.dp)

@@ -67,9 +67,10 @@ import com.shivam.tvlauncher.BackupState
 import com.shivam.tvlauncher.ColorKey
 import com.shivam.tvlauncher.Console
 import com.shivam.tvlauncher.HdmiPort
+import com.shivam.tvlauncher.KeyAction
+import com.shivam.tvlauncher.consoleLabel
 import com.shivam.tvlauncher.LaunchableApp
 import com.shivam.tvlauncher.NowPlaying
-import com.shivam.tvlauncher.PayToPlay
 import com.shivam.tvlauncher.PhotoUpload
 import com.shivam.tvlauncher.PortTile
 import com.shivam.tvlauncher.TileMode
@@ -101,7 +102,10 @@ interface LauncherActions {
     fun openCast()
     fun openConsole(console: Console)
     fun refreshApps()
-    fun setShortcutKey(key: ColorKey?)
+    /** Puts [action] on a colour button, moving it off any other. */
+    fun setKeyAction(key: ColorKey, action: KeyAction)
+    /** A colour button set to an app or console, pressed in the launcher itself. */
+    fun openKeyAction(action: KeyAction)
     fun setTheme(accent: Accent)
     fun setAnimations(enabled: Boolean)
     fun setHomeRedirect(enabled: Boolean)
@@ -127,9 +131,9 @@ private val RowBleed = 24.dp
 private val EdgeFade = 40.dp
 private val SectionHeaderHeight = 22.dp
 private val HeaderGap = 12.dp
-private val SectionGap = 28.dp
-/** From the top row (clock, Now playing, buttons) down to the My Apps header. */
-private val TopRowGap = 40.dp
+private val SectionGap = 26.dp
+/** From the top row (clock, Now playing, buttons) down to the My Apps header, at least. */
+private val TopRowGap = 32.dp
 
 /** Label line under a tile: 10dp gap plus one line of [LauncherText.Label]. */
 private val LabelHeight = 30.dp
@@ -139,19 +143,18 @@ private data class MenuTarget(val packageName: String, val row: RowKind)
 
 private enum class AppsPopup { All, Hidden }
 
-private enum class SettingsPanel { Launcher, Theme, Photo, Shortcuts, More, ConsoleTiles, PayToPlay }
+private enum class SettingsPanel { Launcher, Theme, Photo, Shortcuts, KeyPicker, More, ConsoleTiles }
 
 private fun LauncherSection.panel(): SettingsPanel = when (this) {
     LauncherSection.Theme -> SettingsPanel.Theme
     LauncherSection.Shortcuts -> SettingsPanel.Shortcuts
     LauncherSection.ConsoleTiles -> SettingsPanel.ConsoleTiles
-    LauncherSection.PayToPlay -> SettingsPanel.PayToPlay
     LauncherSection.More -> SettingsPanel.More
 }
 
 /**
  * One screen, no page scroll: a top row (clock left, Now playing centre, buttons right), then
- * My Apps and Consoles in the lower part of the screen (spare height split 3:1 above and below). Both
+ * My Apps and Consoles (spare height split evenly above and below). Both
  * sections use one tile size and one header style, so their columns line up.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
@@ -196,9 +199,8 @@ fun HomeScreen(
     val openPanel = { panel: SettingsPanel -> returnedFrom = null; panels = panels + panel }
     val closePanel = { returnedFrom = panels.lastOrNull(); panels = panels.dropLast(1) }
     var renaming by remember { mutableStateOf<HdmiPort?>(null) }
-    // While pay to play is locked, settings wait behind the admin code; this is what opens after it.
-    var afterAdmin by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val withAdmin = { open: () -> Unit -> if (PayToPlay.locked) afterAdmin = open else open() }
+    // The colour button whose picker is open, or was last; Shortcuts puts focus back on its row.
+    var pickingKey by remember { mutableStateOf<ColorKey?>(null) }
     var showAbout by remember { mutableStateOf(false) }
     val consoles = remember(ports, consoleTiles) { consolesFor(ports, consoleTiles) }
     // Where focus should go once the UI catches up with an action that removes the focused tile.
@@ -258,9 +260,16 @@ fun HomeScreen(
             .onKeyEvent { event ->
             val color = ColorKey.fromKeyCode(event.nativeKeyEvent.keyCode) ?: return@onKeyEvent false
             if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                // A button set to an app or console opens it. With the shortcut service on, it
+                // takes these keys first and this never runs; this covers it being off.
+                val assigned = remoteShortcut.actionFor(color)
+                if (assigned is KeyAction.App || assigned is KeyAction.Console) {
+                    actions.openKeyAction(assigned)
+                    return@onKeyEvent true
+                }
                 when (color) {
                     ColorKey.Blue -> if (ui != null) popup = AppsPopup.All
-                    ColorKey.Green -> withAdmin { showSystem = true }
+                    ColorKey.Green -> showSystem = true
                     ColorKey.Yellow -> if (ui != null) popup = AppsPopup.Hidden
                     ColorKey.Red -> actions.refreshApps()
                 }
@@ -277,10 +286,10 @@ fun HomeScreen(
         }
 
         Column(Modifier.fillMaxSize()) {
-            // The top row (clock, Now playing, buttons) floats over this. Spare height goes mostly
-            // above the sections, so they sit in the lower part of the screen.
+            // The top row (clock, Now playing, buttons) floats over this. Spare height is split
+            // evenly above and below the sections, so no empty band opens up under the top row.
             Spacer(Modifier.height(SafeArea.Vertical + TopBarHeight + TopRowGap))
-            Spacer(Modifier.weight(3f))
+            Spacer(Modifier.weight(1f))
 
             SectionHeader("My Apps")
             Spacer(Modifier.height(HeaderGap))
@@ -308,7 +317,7 @@ fun HomeScreen(
                 ConsolesRow(
                     consoles,
                     onOpen = actions::openConsole,
-                    onLongPress = { withAdmin { panels = listOf(SettingsPanel.ConsoleTiles) } },
+                    onLongPress = { panels = listOf(SettingsPanel.ConsoleTiles) },
                     modifier = Modifier.onDpad(Key.DirectionUp, enterMyApps),
                 )
             }
@@ -334,7 +343,7 @@ fun HomeScreen(
                 }
                 RoundIconButton(actions::openCast, shape = TopBarButtonShape) { CastIcon(it, size = 19.dp) }
                 NetworkButton(actions::openWifiSettings)
-                RoundIconButton({ withAdmin { showSystem = true } }, Modifier.focusProperties { right = FocusRequester.Cancel }, TopBarButtonShape) {
+                RoundIconButton({ showSystem = true },Modifier.focusProperties { right = FocusRequester.Cancel }, TopBarButtonShape) {
                     GearIcon(it, size = 19.dp)
                 }
             },
@@ -384,15 +393,7 @@ fun HomeScreen(
             )
         }
         if (showAbout) AboutMenu(onDismiss = { showAbout = false })
-        afterAdmin?.let { open ->
-            AdminCodeMenu(
-                onUnlocked = {
-                    afterAdmin = null
-                    open()
-                },
-                onDismiss = { afterAdmin = null },
-            )
-        }        // One glass panel at a time: two stacked read as clutter.
+        // One glass panel at a time: two stacked read as clutter.
         when (panels.lastOrNull()) {
             SettingsPanel.Launcher -> LauncherSettingsMenu(
                 returnedFrom = LauncherSection.entries.firstOrNull { it.panel() == returnedFrom },
@@ -405,8 +406,37 @@ fun HomeScreen(
                 onDismiss = closePanel,
             )
             SettingsPanel.Photo -> PhotoUploadMenu(photoUpload, onDismiss = closePanel)
-            SettingsPanel.PayToPlay -> PayToPlayMenu(onDismiss = closePanel)
-            SettingsPanel.Shortcuts -> ShortcutsMenu(homeRedirect, remoteShortcut, actions, onDismiss = closePanel)
+            SettingsPanel.Shortcuts -> ShortcutsMenu(
+                homeRedirect,
+                remoteShortcut,
+                describe = { action ->
+                    when (action) {
+                        KeyAction.None -> "Nothing"
+                        KeyAction.OpenLauncher -> "Open this launcher"
+                        is KeyAction.App -> (ui?.all.orEmpty() + ui?.hidden.orEmpty())
+                            .firstOrNull { it.packageName == action.packageName }?.label ?: "App not installed"
+                        is KeyAction.Console -> consoleLabel(ports, consoleTiles, action.inputId) ?: "HDMI input not found"
+                    }
+                },
+                focusKey = pickingKey.takeIf { returnedFrom == SettingsPanel.KeyPicker },
+                actions = actions,
+                onPickKey = { pickingKey = it; openPanel(SettingsPanel.KeyPicker) },
+                onDismiss = closePanel,
+            )
+            SettingsPanel.KeyPicker -> pickingKey?.let { key ->
+                KeyPickerMenu(
+                    key,
+                    assigned = remoteShortcut.actions,
+                    consoles = ports.map { it.inputId to (consoleLabel(ports, consoleTiles, it.inputId) ?: it.label) },
+                    // Hidden apps too: hiding one from the rows needn't take it off its button.
+                    apps = (ui?.all.orEmpty() + ui?.hidden.orEmpty()).sortedBy { it.label.lowercase() },
+                    onPick = { action ->
+                        actions.setKeyAction(key, action)
+                        closePanel()
+                    },
+                    onDismiss = closePanel,
+                )
+            }
             SettingsPanel.ConsoleTiles -> {
                 ConsoleTilesMenu(
                     ports,
@@ -475,8 +505,8 @@ fun HomeScreen(
         if (panels.lastOrNull() == SettingsPanel.More) actions.dismissBackup()
         panels = emptyList()
         renaming = null
+        pickingKey = null
         showAbout = false
-        afterAdmin = null
         // A closing dialog hands focus back to our window; wait for that, or it overrides us.
         snapshotFlow { windowInfo.isWindowFocused }.first { it }
         focusStart()
@@ -607,7 +637,7 @@ private fun SectionHeader(text: String) {
     Text(
         text = text,
         style = LauncherText.Section,
-        color = LauncherColors.TextSecondary,
+        color = LauncherColors.TextPrimary.copy(alpha = 0.82f),
         modifier = Modifier.height(SectionHeaderHeight).padding(horizontal = SafeArea.Horizontal),
     )
 }

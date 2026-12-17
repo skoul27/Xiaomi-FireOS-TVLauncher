@@ -28,13 +28,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.withFrameNanos
+import com.shivam.tvlauncher.KeyAction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,8 +76,6 @@ import com.shivam.tvlauncher.HdmiPort
 import com.shivam.tvlauncher.LaunchableApp
 import com.shivam.tvlauncher.MaxTileName
 import com.shivam.tvlauncher.PhotoUpload
-import com.shivam.tvlauncher.PayServer
-import com.shivam.tvlauncher.PayToPlay
 import com.shivam.tvlauncher.PortTile
 import com.shivam.tvlauncher.R
 import com.shivam.tvlauncher.RemoteShortcut
@@ -88,9 +87,6 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlin.math.floor
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -201,12 +197,11 @@ fun SystemMenu(
     onDismiss: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
-    val key = remoteShortcut.key
-    val shortcutOff = key != null && !remoteShortcut.serviceOn
+    val shortcutOff = remoteShortcut.anyAssigned && !remoteShortcut.serviceOn
     // Wider while the notice shows, so its commands wrap onto fewer lines.
     MenuDialog(onDismiss, width = if (shortcutOff) 480 else 400) {
         PanelHeader("Settings", "Apps, launcher and Fire OS") { GearIcon(it, size = 26.dp) }
-        if (key != null && shortcutOff) ShortcutOffNotice(key, remoteShortcut.enableCommands)
+        if (shortcutOff) ShortcutOffNotice(remoteShortcut.enableCommands)
         NavItem(
             "Hidden apps",
             when (hiddenCount) {
@@ -240,7 +235,7 @@ fun SystemMenu(
  * itself never changes the setting.
  */
 @Composable
-private fun ShortcutOffNotice(key: ColorKey, commands: List<String>) {
+private fun ShortcutOffNotice(commands: List<String>) {
     Column(
         modifier = Modifier
             .padding(start = 4.dp, end = 4.dp, bottom = 10.dp)
@@ -249,7 +244,7 @@ private fun ShortcutOffNotice(key: ColorKey, commands: List<String>) {
             .background(Color.White.copy(alpha = 0.06f))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Text("${key.label}-button shortcut is off", style = LauncherText.Label, color = LauncherColors.TextPrimary)
+        Text("Colour-button shortcuts are off", style = LauncherText.Label, color = LauncherColors.TextPrimary)
         Text(
             "It works inside the launcher only. To turn it back on, run from a computer on this network:",
             style = LauncherText.Caption,
@@ -263,7 +258,7 @@ private fun ShortcutOffNotice(key: ColorKey, commands: List<String>) {
 }
 
 /** Where Launcher settings leads. Back from one of them puts focus on its row again. */
-enum class LauncherSection { Theme, Shortcuts, ConsoleTiles, PayToPlay, More }
+enum class LauncherSection { Theme, Shortcuts, ConsoleTiles, More }
 
 /** This launcher's own settings: three groups, each a panel of its own. */
 @Composable
@@ -278,14 +273,11 @@ fun LauncherSettingsMenu(
         NavItem("Theme", "Accent colour and animations", Modifier.focusRequester(rows.getValue(LauncherSection.Theme)), MenuIcons.Palette) {
             onOpen(LauncherSection.Theme)
         }
-        NavItem("Shortcuts", "Home button and remote shortcut", Modifier.focusRequester(rows.getValue(LauncherSection.Shortcuts)), MenuIcons.Remote) {
+        NavItem("Shortcuts", "Home button and colour buttons", Modifier.focusRequester(rows.getValue(LauncherSection.Shortcuts)), MenuIcons.Remote) {
             onOpen(LauncherSection.Shortcuts)
         }
         NavItem("Console tiles", "A card for each HDMI port", Modifier.focusRequester(rows.getValue(LauncherSection.ConsoleTiles)), MenuIcons.Gamepad) {
             onOpen(LauncherSection.ConsoleTiles)
-        }
-        NavItem("Pay to play", "Paid HDMI ports, prices and admin code", Modifier.focusRequester(rows.getValue(LauncherSection.PayToPlay)), MenuIcons.Lock) {
-            onOpen(LauncherSection.PayToPlay)
         }
         NavItem("More settings", "Export or import a backup", Modifier.focusRequester(rows.getValue(LauncherSection.More)), MenuIcons.Cloud) {
             onOpen(LauncherSection.More)
@@ -391,159 +383,159 @@ internal fun QrCode(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * Pay to play is run from the owner's phone; this panel only hands it the address, as a QR code.
- * Behind the admin code once one is set, so a player can't open the owner page and confirm
- * their own payment.
+ * What the Home button and the remote's four colour buttons do. Home steps with left and right;
+ * OK on a colour button opens [KeyPickerMenu] for it. Back from the picker lands on [focusKey].
  */
 @Composable
-fun PayToPlayMenu(onDismiss: () -> Unit) {
-    val config by PayToPlay.config.collectAsState()
-    val context = LocalContext.current
-    // Already past the admin code if the gear menu asked for it (settings stay open a while after).
-    var unlocked by remember { mutableStateOf(config.pin.isEmpty() || PayToPlay.adminLeft() > 0) }
-    val done = remember { FocusRequester() }
-    // Keeps the owner page up while this shows, so a first setup has something to open.
-    DisposableEffect(Unit) {
-        PayServer.hold()
-        onDispose { PayServer.release() }
-    }
-    val url by produceState<String?>(null) {
-        while (true) {
-            value = withContext(Dispatchers.IO) { PayServer.ownerUrl() }
-            delay(2_000)
-        }
-    }
-    MenuDialog(onDismiss, width = 600) {
-        PanelHeader("Pay to play", "Paid HDMI ports, set up from your phone", MenuIcons.Lock)
-        if (!unlocked) {
-            Text(
-                "Enter the admin code to see the owner page.",
-                style = LauncherText.Caption,
-                color = LauncherColors.TextSecondary,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-            )
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
-                PinPad { code ->
-                    val result = PayToPlay.checkPin(code)
-                    if (result == PayToPlay.PinResult.Ok) {
-                        PayToPlay.unlockAdmin()
-                        unlocked = true
-                    }
-                    result.message()
-                }
-            }
-            return@MenuDialog
-        }
-        val current = url
-        if (current == null) {
-            Text(
-                "This TV isn't on a network a phone can reach (or port 8766 is in use). Connect it to Wi-Fi and open this again.",
-                style = LauncherText.Body,
-                color = LauncherColors.TextSecondary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            )
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                QrCode(current, Modifier.size(180.dp))
-                Spacer(Modifier.width(20.dp))
-                Column {
-                    Text("Open on your phone, and keep it bookmarked:", style = LauncherText.Caption, color = LauncherColors.TextSecondary)
-                    Spacer(Modifier.height(6.dp))
-                    Text(current, style = LauncherText.Code, color = LauncherColors.TextPrimary)
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "Confirm payments, give or end time, and set your UPI ID, prices, admin code and which ports are paid. " +
-                            "The phone must be on the same Wi-Fi.",
-                        style = LauncherText.Caption,
-                        color = LauncherColors.TextSecondary,
-                    )
-                }
-            }
-        }
-        val paid = config.ports.size
-        Text(
-            buildString {
-                append(if (paid == 0) "No ports are paid yet. " else "$paid port${if (paid == 1) " is" else "s are"} paid. ")
-                if (config.pin.isEmpty()) {
-                    append("Set an admin code on the phone: until then, settings and Fire TV's own inputs aren't locked.")
-                } else if (config.guard && paid > 0) {
-                    if (!PayToPlay.guardServiceOn()) append("The lock needs \"${context.getString(R.string.shortcut_service_label)}\" on under Accessibility. ")
-                    append("Settings and Fire TV's own input switching lock again 10 minutes after the admin code.")
-                }
-            },
-            style = LauncherText.Caption,
-            color = LauncherColors.TextSecondary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-        Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
-            MenuItem("Done", Modifier.width(180.dp).focusRequester(done), centered = true, onClick = onDismiss)
-            if (PayToPlay.adminLeft() > 0 && config.pin.isNotEmpty()) {
-                MenuItem("Lock now", Modifier.width(180.dp), centered = true) {
-                    PayToPlay.lockAdmin()
-                    onDismiss()
-                }
-            }
-        }
-        LaunchedEffect(Unit) { runCatching { done.requestFocus() } }
-    }
-}
-
-/** Settings are locked by pay to play: the admin code opens them for [PayToPlay.AdminWindowMillis]. */
-@Composable
-fun AdminCodeMenu(onUnlocked: () -> Unit, onDismiss: () -> Unit) {
-    MenuDialog(onDismiss, width = 420) {
-        PanelHeader("Admin code", "Settings are locked by pay to play", MenuIcons.Lock)
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            PinPad { code ->
-                val result = PayToPlay.checkPin(code)
-                if (result == PayToPlay.PinResult.Ok) {
-                    PayToPlay.unlockAdmin()
-                    onUnlocked()
-                }
-                result.message()
-            }
-        }
-    }
-}
-
-/** What the Home button and a colour button on the remote do. Left and right change a value. */
-@Composable
-fun ShortcutsMenu(homeRedirect: Boolean, remoteShortcut: RemoteShortcut, actions: LauncherActions, onDismiss: () -> Unit) {
-    val first = remember { FocusRequester() }
-    MenuDialog(onDismiss, width = 460) {
-        PanelHeader("Shortcuts", "Home and remote buttons", MenuIcons.Remote)
-        // Rides on the remote shortcut's service, so it needs that turned on too.
+fun ShortcutsMenu(
+    homeRedirect: Boolean,
+    remoteShortcut: RemoteShortcut,
+    describe: (KeyAction) -> String,
+    focusKey: ColorKey?,
+    actions: LauncherActions,
+    onPickKey: (ColorKey) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val home = remember { FocusRequester() }
+    val keyRows = remember { ColorKey.entries.associateWith { FocusRequester() } }
+    MenuDialog(onDismiss, width = 500) {
+        PanelHeader("Shortcuts", "Home and colour buttons", MenuIcons.Remote)
+        // Rides on the colour buttons' service, so it needs that turned on too.
         SettingItem(
             "Home button",
             if (homeRedirect) "This launcher" else "Fire TV home",
             icon = MenuIcons.Home,
-            modifier = Modifier.focusRequester(first),
+            modifier = Modifier.focusRequester(home),
             onStep = { actions.setHomeRedirect(!homeRedirect) },
         )
-        val key = remoteShortcut.key
-        val order = listOf(null) + ColorKey.entries
-        SettingItem(
-            "Remote shortcut",
-            key?.label ?: "Off",
-            swatch = key?.swatch(),
-            icon = MenuIcons.Remote,
-            onStep = { delta -> actions.setShortcutKey(order.stepFrom(key, delta)) },
+        MenuDivider()
+        Text(
+            "Each colour button opens one thing from any app. Select a button to choose what.",
+            style = LauncherText.Caption,
+            color = LauncherColors.TextSecondary,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
         )
-        // Only worth a line when the shortcut is chosen but can't work outside the launcher.
-        if (key != null && !remoteShortcut.serviceOn) {
+        for (key in ColorKey.entries) {
+            val action = remoteShortcut.actionFor(key)
+            SettingItem(
+                "${key.label} button",
+                describe(action),
+                dot = key.swatch(),
+                modifier = Modifier.focusRequester(keyRows.getValue(key)),
+                dimValue = action == KeyAction.None,
+                onClick = { onPickKey(key) },
+            )
+        }
+        // Only worth a line when a button is set but can't work outside the launcher.
+        if (remoteShortcut.anyAssigned && !remoteShortcut.serviceOn) {
             Text(
-                "Works inside the launcher only: \"${stringResource(R.string.shortcut_service_label)}\" isn't turned on.",
+                "Work inside the launcher only: \"${stringResource(R.string.shortcut_service_label)}\" isn't turned on.",
                 style = LauncherText.Caption,
                 color = LauncherColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
     }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) { runCatching { (focusKey?.let { keyRows.getValue(it) } ?: home).requestFocus() } }
+}
+
+/** One choice in [KeyPickerMenu]: a heading, or something a button can do. */
+private sealed interface PickRow {
+    class Heading(val text: String) : PickRow
+    class Choice(val action: KeyAction, val label: String, val icon: Path? = null, val app: LaunchableApp? = null) : PickRow
+}
+
+/**
+ * What one colour button does: nothing, open the launcher, a console or an app. The current choice
+ * has a tick and focus; a choice that's on another button says so, and picking it moves it here.
+ */
+@Composable
+fun KeyPickerMenu(
+    key: ColorKey,
+    assigned: Map<ColorKey, KeyAction>,
+    /** Input id and name of each HDMI port. */
+    consoles: List<Pair<String, String>>,
+    apps: List<LaunchableApp>,
+    onPick: (KeyAction) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val current = assigned[key] ?: KeyAction.None
+    val elsewhere = remember(assigned, key) {
+        assigned.filter { (k, a) -> k != key && a != KeyAction.None }.entries.associate { (k, a) -> a to k }
+    }
+    val rows = remember(consoles, apps) {
+        buildList {
+            add(PickRow.Choice(KeyAction.None, "Nothing", MenuIcons.Close))
+            add(PickRow.Choice(KeyAction.OpenLauncher, "Open this launcher", MenuIcons.Home))
+            if (consoles.isNotEmpty()) {
+                add(PickRow.Heading("Consoles and HDMI"))
+                consoles.forEach { (input, name) -> add(PickRow.Choice(KeyAction.Console(input), name, MenuIcons.Input)) }
+            }
+            if (apps.isNotEmpty()) {
+                add(PickRow.Heading("Apps"))
+                apps.forEach { add(PickRow.Choice(KeyAction.App(it.packageName), it.label, app = it)) }
+            }
+        }
+    }
+    val selected = rows.indexOfFirst { it is PickRow.Choice && it.action == current }.coerceAtLeast(0)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (selected - 2).coerceAtLeast(0))
+    val focus = remember { FocusRequester() }
+    MenuDialog(onDismiss, width = 540) {
+        PanelHeader("${key.label} button", "What it opens, from any app") {
+            Box(Modifier.size(22.dp).clip(PillShape).background(key.swatch()))
+        }
+        LazyColumn(state = listState, modifier = Modifier.heightIn(max = 340.dp)) {
+            itemsIndexed(rows) { index, row ->
+                when (row) {
+                    is PickRow.Heading -> Text(
+                        row.text,
+                        style = LauncherText.Caption,
+                        color = LauncherColors.TextSecondary,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                    )
+                    is PickRow.Choice -> PickChoiceRow(
+                        row,
+                        isCurrent = row.action == current,
+                        onButton = elsewhere[row.action],
+                        modifier = if (index == selected) Modifier.focusRequester(focus) else Modifier,
+                    ) { onPick(row.action) }
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { focus.requestFocus() } }
+}
+
+@Composable
+private fun PickChoiceRow(row: PickRow.Choice, isCurrent: Boolean, onButton: ColorKey?, modifier: Modifier, onClick: () -> Unit) {
+    FocusRow(modifier = modifier.height(54.dp), onClick = onClick) { focused ->
+        val color = if (focused) LauncherColors.Ink else LauncherColors.TextPrimary
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(64.dp, 36.dp).clip(RoundedCornerShape(8.dp)).background(Glass.TileBase),
+        ) {
+            val art = row.app?.let { rememberAppArt(it)?.tile }
+            if (art != null) {
+                Image(art, null, contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low, modifier = Modifier.size(64.dp, 36.dp))
+            } else if (row.icon != null) {
+                PathIcon(row.icon, LauncherColors.TextPrimary, size = 18.dp)
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(row.label, style = LauncherText.Body, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        when {
+            isCurrent -> PathIcon(MenuIcons.Check, color, size = 20.dp)
+            onButton != null -> {
+                Box(Modifier.size(10.dp).clip(PillShape).background(onButton.swatch()))
+                Spacer(Modifier.width(8.dp))
+                Text("On ${onButton.label}", style = LauncherText.Caption, color = if (focused) LauncherColors.Ink.copy(alpha = 0.7f) else LauncherColors.TextSecondary)
+            }
+        }
+    }
 }
 
 /** The colour of the button on the remote, for the swatch beside its name. */
-private fun ColorKey.swatch(): Color = when (this) {
+fun ColorKey.swatch(): Color = when (this) {
     ColorKey.Red -> Color(0xFFE53935)
     ColorKey.Green -> Color(0xFF43A047)
     ColorKey.Yellow -> Color(0xFFFDD835)
@@ -758,6 +750,10 @@ private fun SettingItem(
     icon: Path? = null,
     /** Sits under the row before it (an Other tile's Name under its port). */
     indent: Boolean = false,
+    /** A colour dot in the icon's place (a remote button). */
+    dot: Color? = null,
+    /** The value is an absence ("Nothing"), so it sits back. */
+    dimValue: Boolean = false,
     onStep: ((Int) -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
@@ -775,8 +771,18 @@ private fun SettingItem(
     }
     FocusRow(modifier = modifier.then(stepKeys).height(50.dp), onClick = onClick) { focused ->
         val color = if (focused) LauncherColors.Ink else LauncherColors.TextPrimary
-        val valueColor = if (focused) LauncherColors.Ink else LauncherColors.TextSecondary
+        val valueColor = when {
+            focused -> LauncherColors.Ink
+            dimValue -> LauncherColors.TextTertiary
+            else -> LauncherColors.TextSecondary
+        }
         if (indent) Spacer(Modifier.width(34.dp))
+        if (dot != null) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(20.dp)) {
+                Box(Modifier.size(14.dp).clip(PillShape).background(dot))
+            }
+            Spacer(Modifier.width(14.dp))
+        }
         RowIcon(icon, color)
         Text(label, style = LauncherText.Body, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (swatch != null) {
@@ -785,7 +791,7 @@ private fun SettingItem(
         }
         // The only rows with arrows: they mean "left/right change this".
         if (onStep != null) Text("‹", style = LauncherText.Body, color = valueColor, modifier = Modifier.padding(end = 12.dp))
-        Text(value, style = LauncherText.Body, color = valueColor)
+        Text(value, style = LauncherText.Body, color = valueColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
         if (onStep != null) Text("›", style = LauncherText.Body, color = valueColor, modifier = Modifier.padding(start = 12.dp))
     }
 }

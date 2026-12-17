@@ -21,8 +21,11 @@ sealed interface BackupState {
 object LauncherBackup {
     const val FILE_NAME = "launcher-backup.json"
     private const val FORMAT = "tv-launcher-backup"
-    /** 2 added console tiles; version 1 files still import, keeping the current tiles. */
-    private const val VERSION = 2
+    /**
+     * 2 added console tiles, 3 colour-button shortcuts. Older files still import, keeping the
+     * current tiles or shortcuts they don't have.
+     */
+    private const val VERSION = 3
 
     /** Far above any real backup; stops a wrong file (a video, say) from being read into memory. */
     private const val MAX_BYTES = 256 * 1024
@@ -49,6 +52,18 @@ object LauncherBackup {
             ),
         )
         .put(
+            "colorButtons",
+            JSONArray(
+                prefs.keyShortcuts.mapNotNull { (key, action) ->
+                    when (action) {
+                        is KeyAction.App -> JSONObject().put("button", key.name).put("app", action.packageName)
+                        is KeyAction.Console -> JSONObject().put("button", key.name).put("console", action.inputId)
+                        else -> null
+                    }
+                },
+            ),
+        )
+        .put(
             "settings",
             JSONObject()
                 .put("theme", Accent.named(prefs.theme).name)
@@ -68,8 +83,12 @@ object LauncherBackup {
         val shortcutKey: ColorKey?,
         /** Null in a version 1 backup, which predates console tiles. */
         val consoleTiles: Map<String, PortTile>?,
+        /** Null in a backup older than version 3. */
+        val keyShortcuts: Map<ColorKey, KeyAction>?,
     ) {
         fun apply(current: LauncherPrefs): LauncherPrefs = current.copy(
+            // A button can't both open the launcher and an app: the launcher wins.
+            keyShortcuts = (keyShortcuts ?: current.keyShortcuts) - listOfNotNull(shortcutKey).toSet(),
             pinned = pinned,
             hidden = hidden,
             allOrder = allOrder,
@@ -138,7 +157,37 @@ object LauncherBackup {
             animations = settings.getBoolean("animations"),
             shortcutKey = shortcutKey,
             consoleTiles = if (version >= 2) consoleTiles(json) else null,
+            keyShortcuts = if (version >= 3) colorButtons(json) else null,
         )
+    }
+
+    /** Each button once, opening one app (a well-formed package) or one HDMI input. */
+    private fun colorButtons(json: JSONObject): Map<ColorKey, KeyAction> {
+        val array = json.optJSONArray("colorButtons") ?: throw BadBackup("\"colorButtons\" is missing or isn't a list.")
+        val out = LinkedHashMap<ColorKey, KeyAction>()
+        for (i in 0 until array.length()) {
+            val entry = array.opt(i) as? JSONObject ?: throw BadBackup("\"colorButtons\" has an entry that isn't an object.")
+            val buttonName = entry.opt("button") as? String
+            val button = ColorKey.entries.firstOrNull { it.name == buttonName } ?: throw BadBackup("Unknown colour button \"$buttonName\".")
+            if (button in out) throw BadBackup("The $buttonName button is listed twice.")
+            val app = entry.opt("app") as? String
+            val console = entry.opt("console") as? String
+            out[button] = when {
+                app != null && console == null -> {
+                    if (app.length > 255 || !PackageName.matches(app)) throw BadBackup("A colour button has an invalid app name.")
+                    KeyAction.App(app)
+                }
+                console != null && app == null -> {
+                    if (console.isBlank() || console.length > MAX_INPUT_ID || console.any { it.isISOControl() }) {
+                        throw BadBackup("A colour button has an invalid input.")
+                    }
+                    KeyAction.Console(console)
+                }
+                else -> throw BadBackup("Each colour button needs exactly one \"app\" or \"console\".")
+            }
+        }
+        if (out.values.toSet().size != out.size) throw BadBackup("Two colour buttons open the same thing.")
+        return out
     }
 
     /** The console tile per HDMI port: known modes, sane ids and names, each port once. */
